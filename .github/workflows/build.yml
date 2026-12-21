@@ -1,0 +1,25 @@
+name: build
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack source zip if uploaded as one file
+        run: if [ -f VPB_PiPScope_source.zip ]; then unzip -o VPB_PiPScope_source.zip -x '.github/*'; fi
+      - uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: r28c
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - run: >
+          cmake -S . -B build -G Ninja
+          -DCMAKE_TOOLCHAIN_FILE=${{ steps.ndk.outputs.ndk-path }}/build/cmake/android.toolchain.cmake
+          -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28
+          -DANDROID_STL=c++_shared -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VPB_PiPScope
+          path: build/VPB_PiPScope.levipack
+          if-no-files-found: error
