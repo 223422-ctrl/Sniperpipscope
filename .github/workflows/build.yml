@@ -1,0 +1,51 @@
+name: build
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Android NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" || true
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build unzip
+
+      - name: Extract PiP scope source
+        run: |
+          test -f pip_scope_source.zip || { echo "pip_scope_source.zip is missing"; exit 1; }
+          unzip -o pip_scope_source.zip -d source
+          echo "Extracted source files:"
+          find source -maxdepth 4 -type f -print
+          test -f source/pip/CMakeLists.txt || { echo "Expected source/pip/CMakeLists.txt was not found"; exit 1; }
+
+      - name: Configure Android ARM64 build
+        run: |
+          cmake -S source/pip -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/28.2.13676358/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-28 \
+            -DANDROID_STL=c++_shared
+
+      - name: Build LeviPack
+        run: cmake --build build --target levi_package
+
+      - name: Show generated files
+        if: success()
+        run: find build -maxdepth 4 -type f -print
+
+      - name: Upload LeviPack
+        uses: actions/upload-artifact@v4
+        with:
+          name: pip_scope
+          path: build/pip_scope.levipack
+          if-no-files-found: error
