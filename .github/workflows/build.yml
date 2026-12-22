@@ -1,0 +1,97 @@
+name: Build LeviPack ZIP
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ "v*" ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ zip
+
+      - name: Resolve source directory
+        run: |
+          if [ -f "pip/CMakeLists.txt" ]; then
+            SRC_DIR="pip"
+          elif [ -f "CMakeLists.txt" ]; then
+            SRC_DIR="."
+          else
+            echo "CMakeLists.txt not found in pip/ or repo root"
+            ls -la
+            exit 1
+          fi
+          echo "SRC_DIR=${SRC_DIR}" >> "$GITHUB_ENV"
+
+      - name: Run generator script if present
+        run: |
+          if [ -f "${SRC_DIR}/tools/gen.py" ]; then
+            python3 "${SRC_DIR}/tools/gen.py"
+          fi
+
+      - name: Configure and build
+        run: |
+          cmake -S "${SRC_DIR}" -B build_out -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build_out --config Release
+
+      - name: Assemble .levipack and wrap in .zip
+        run: |
+          MOD_DIR="pip_scope"
+          PACK_FILE="pip_scope.levipack"
+          RELEASE_ZIP="pip_scope_levipack.zip"
+
+          rm -rf work out
+          mkdir -p "work/${MOD_DIR}" out
+
+          if [ -f "${SRC_DIR}/manifest.json" ]; then
+            cp "${SRC_DIR}/manifest.json" "work/${MOD_DIR}/"
+          fi
+          if [ -d "${SRC_DIR}/model" ]; then
+            cp -r "${SRC_DIR}/model" "work/${MOD_DIR}/"
+          fi
+
+          find build_out -maxdepth 3 -type f \( -name "*.so" -o -name "*.dll" -o -name "*.dylib" -o -executable \) \
+            ! -path "*/CMakeFiles/*" \
+            -exec cp {} "work/${MOD_DIR}/" \;
+
+          (
+            cd work
+            zip -r "../out/${PACK_FILE}" "${MOD_DIR}"
+          )
+
+          (
+            cd out
+            zip -r "../${RELEASE_ZIP}" "${PACK_FILE}"
+          )
+
+          echo "ZIP_PATH=${RELEASE_ZIP}" >> "$GITHUB_ENV"
+
+      - name: Upload release zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pip-scope-levipack-zip
+          path: ${{ env.ZIP_PATH }}
+          if-no-files-found: error
